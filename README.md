@@ -32,6 +32,7 @@ Firestore rules deliberately deny things a browser might want to do:
 | Create a scanner account | Setting a custom claim requires the Admin SDK. The old browser flow could not, so every account it created was unable to scan. |
 | Grant or revoke a role | Same — and a client that could set its own claims would have no security model at all. |
 | Look up any order | Orders live at `Users/{uid}/Orders/{id}`, and rules let a customer read only their own. Reading across customers is a collection-group query no client is allowed to make, so support had no way to find the order behind a payment complaint. |
+| Refund an order | Reversing one writes across three places at once — the order, every seat it issued, and the stock on each event those seats came from. A client cannot do that atomically, and rules deny it every one of those writes. |
 | Stop a single ticket | Writing `IssuedTickets` is denied to every client. Marking one `void` is what takes a stolen or charged-back ticket out of circulation — every door refuses anything whose status is not `valid`. |
 
 ## Roles
@@ -162,8 +163,15 @@ the server refuses to start in production without it.
 
 ## Outstanding
 
-- `firebase-admin.json` is still present and should be **deleted and its key
-  rotated**. It sat in an un-gitignored folder and grants full admin access.
+- `firebase-admin.json` has been **deleted** from the working tree, and it was
+  never committed to git on any branch, so no copy survives in history. The key
+  itself is still live in Google Cloud and **needs revoking**: service account
+  `firebase-adminsdk-y0bjg@ticketyadmin.iam.gserviceaccount.com`, key id
+  `24f62ae3922eee88f40221bbc0c0044bbd19b392`, in the **`ticketyadmin`** project
+  — not `ticketycustomer`. That mismatch is the same one described under
+  `config.js`: the key belonged to a project nothing in the platform reads or
+  writes any more, which is why removing it broke nothing. Delete this entry once
+  the key is gone from IAM.
 - The `Orders` collection-group index is written (`CustomerApp/ticketycustomer/firestore.indexes.json`,
   as a `fieldOverrides` entry giving `orderDate` COLLECTION_GROUP scope) but is
   **not yet deployed**. `/v1/orders` and a `since`-filtered `/v1/reports/sales`
