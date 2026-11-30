@@ -242,6 +242,38 @@ export async function get(userId, orderId) {
  *
  * @param {'valid'|'void'} status
  */
+/**
+ * Whether a voided seat may be put back, given the order that sold it.
+ *
+ * A refunded order has already had its seats voided and returned to sale, and
+ * the money settled outside this platform. Restoring one of those seats hands
+ * back a working ticket for a payment that was given back — so it is refused
+ * here rather than merely hidden by whichever client happens to be asking.
+ *
+ * An order that cannot be identified fails closed. The alternative is to
+ * treat an unattributable seat as common property, which is the same choice
+ * `tickets.js` already makes for a ticket carrying no `eventId`: a seat whose
+ * provenance is unknown is not one to hand back.
+ *
+ * @param {?string} orderStatus The parent order's status, or null when the
+ *   order could not be identified or no longer exists.
+ * @returns {?string} The reason it may not be restored, or null if it may.
+ */
+export function restoreRefusal(orderStatus) {
+  if (orderStatus === null || orderStatus === undefined) {
+    return 'That seat cannot be traced to an order, so it cannot be restored. Reissue the ticket instead.';
+  }
+
+  // Compared case-insensitively on purpose. The status is written by this
+  // codebase as a lowercase literal, but a guard that protects money should
+  // not fail open because something upstream wrote `Refunded`.
+  if (String(orderStatus).trim().toLowerCase() === 'refunded') {
+    return 'That order was refunded, so its seats cannot be restored. Reissuing them would hand back a working ticket for money already returned.';
+  }
+
+  return null;
+}
+
 export async function setTicketStatus(ticketId, status, { actor = null, reason = null } = {}) {
   if (status !== 'valid' && status !== 'void') {
     throw badRequest('A ticket can only be set to valid or void.');
@@ -262,6 +294,32 @@ export async function setTicketStatus(ticketId, status, { actor = null, reason =
     }
     if (current === status) {
       throw conflict(`That ticket is already ${status}.`);
+    }
+
+    // Only restoring needs the parent order: voiding a seat is always allowed
+    // from here, and a refunded order's seats are already void.
+    if (status === 'valid') {
+      const userId = doc.get('userId');
+      const orderId = doc.get('orderId');
+
+      // Read inside the transaction, and before the write below — Firestore
+      // requires every read in a transaction to precede its writes, and
+      // reading outside it would let a refund land in between.
+      const orderDoc =
+        userId && orderId
+          ? await transaction.get(
+              db
+                .collection(COLLECTIONS.users)
+                .doc(String(userId))
+                .collection(COLLECTIONS.orders)
+                .doc(String(orderId))
+            )
+          : null;
+
+      const refusal = restoreRefusal(
+        orderDoc?.exists ? String(orderDoc.get('status') ?? 'placed') : null
+      );
+      if (refusal) throw conflict(refusal);
     }
 
     const patch =
