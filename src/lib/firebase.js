@@ -27,6 +27,22 @@ import config from '../config.js';
 function initialise() {
   if (getApps().length > 0) return;
 
+  // Against the Firestore emulator there is nothing to authenticate to: the
+  // client talks to a local process over plain HTTP and never mints a token.
+  // Asking for Application Default Credentials anyway would make the
+  // integration tests require a `gcloud auth` on every machine that runs them,
+  // which is most of the reason a service layer goes untested.
+  //
+  // `firebase emulators:exec` sets this variable and nothing else does. A
+  // deployed process has no reason to carry it, and the project id used
+  // alongside it is a `demo-` one, which the emulator accepts and real
+  // Firestore refuses — so a misconfiguration fails loudly rather than
+  // writing to production.
+  if (process.env.FIRESTORE_EMULATOR_HOST) {
+    initializeApp({ projectId: config.projectId });
+    return;
+  }
+
   initializeApp({
     credential: applicationDefault(),
     projectId: config.projectId,
