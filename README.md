@@ -128,6 +128,28 @@ spec: <http://localhost:3002/docs>
 npm test
 ```
 
+That is the fast suite: the auth gate, the role rules and the pure functions.
+It needs nothing but Node, so it runs anywhere.
+
+The services talk to Firestore, and a mock of Firestore only proves the mock
+behaves, so those are covered separately against the emulator:
+
+```bash
+npm run test:integration   # starts Firestore, runs, shuts it down
+npm run test:all           # both suites
+```
+
+It needs Java, which the Firestore emulator runs on, and downloads the
+emulator jar the first time. No credentials: `emulators:exec` sets
+`FIRESTORE_EMULATOR_HOST`, and `src/lib/firebase.js` skips Application Default
+Credentials when it sees it — the project is a `demo-` one the emulator
+accepts and real Firestore refuses, so a misconfigured run fails rather than
+writing to the live project.
+
+Refunds are covered there, being the one operation that can half-apply: void
+the seats, fail before the order is marked, and the money is owed with nothing
+recording it.
+
 ## Conventions
 
 - **Versioned**: everything lives under `/v1`. The mobile clients cannot be
