@@ -250,6 +250,95 @@ export async function getCustomer(uid) {
   return toCustomer(doc);
 }
 
+/**
+ * The queries one search term implies.
+ *
+ * Pure, and separate from the Firestore calls, so the planning is testable:
+ * which fields are worth asking about, and what the prefix bounds are, is
+ * arithmetic, while the reads around it need the emulator.
+ *
+ * `` is the last character in Firestore's sort order, so the range
+ * `[term, term + )` is every value beginning with `term`. That range is
+ * the only text matching Firestore does natively: there is no substring or
+ * case-insensitive operator, and these documents carry no normalised copy of
+ * their fields to build one from.
+ *
+ * @returns {?{term: string, upperBound: string, fields: string[]}} Null for an
+ *   empty term, which means "no search" rather than "match nothing".
+ */
+export function planCustomerSearch(term) {
+  const q = String(term ?? '').trim();
+  if (!q) return null;
+
+  return {
+    term: q,
+    upperBound: `${q}`,
+    // An `@` means an address. No first or last name contains one, so asking
+    // about the name fields would be two reads that cannot match.
+    fields: q.includes('@') ? ['Email'] : ['Email', 'FirstName', 'LastName'],
+  };
+}
+
+/**
+ * Customers whose email or name begins with `term`.
+ *
+ * One indexed range query per candidate field, run in parallel and merged.
+ * The alternative — scanning the collection and filtering in memory — reads
+ * every customer document to answer one question, which is affordable at six
+ * customers and ruinous at sixty thousand.
+ *
+ * Two limits are Firestore's, not choices, and the route says so to callers:
+ *
+ *   * It matches from the **start** of a field, so `moeti` does not find
+ *     `k.moeti@example.co.bw`.
+ *   * It is **case-sensitive**, because a range query compares raw stored
+ *     values. `Kelebogile` matches, `kelebogile` does not.
+ *
+ * Both have the same fix — store a lowercased copy of each field on write and
+ * query that — which is a backfill across every existing customer, so it is
+ * deliberately not done here.
+ */
+export async function searchCustomers(term, { limit = 25 } = {}) {
+  const plan = planCustomerSearch(term);
+  if (!plan) return listCustomers({ limit });
+
+  const snapshots = await Promise.all(
+    plan.fields.map((field) =>
+      db
+        .collection(COLLECTIONS.users)
+        .orderBy(field)
+        .where(field, '>=', plan.term)
+        .where(field, '<', plan.upperBound)
+        .limit(limit)
+        .get()
+    )
+  );
+
+  // A customer can match on two fields at once; keying by id keeps them one
+  // result rather than two identical rows.
+  const byId = new Map();
+  for (const snapshot of snapshots) {
+    for (const doc of snapshot.docs) {
+      if (!byId.has(doc.id)) byId.set(doc.id, toCustomer(doc));
+    }
+  }
+
+  const items = [...byId.values()]
+    .sort((a, b) =>
+      `${a.firstName} ${a.lastName}`.trim().localeCompare(`${b.firstName} ${b.lastName}`.trim())
+    )
+    .slice(0, limit);
+
+  return {
+    items,
+    // Merging several queries leaves no single cursor that would resume
+    // correctly, so a search is one page. Returning null is honest where a
+    // fabricated cursor would silently drop or repeat rows.
+    nextCursor: null,
+    total: null,
+  };
+}
+
 export async function listCustomers({ limit = 25, cursor = null } = {}) {
   let query = db.collection(COLLECTIONS.users).orderBy('__name__').limit(limit + 1);
   if (cursor) query = query.startAfter(cursor);

@@ -43,15 +43,36 @@ export default async function userRoutes(fastify) {
           'getDocs(collection(db, "Users")) from the browser, which security ' +
           'rules deny — a customer may read only their own document — so the ' +
           'table always rendered empty.',
-        querystring: { type: 'object', properties: { ...paginationQuery } },
+        querystring: {
+          type: 'object',
+          properties: {
+            ...paginationQuery,
+            q: {
+              type: 'string',
+              maxLength: 320,
+              description:
+                'Matches customers whose email, first name or last name ' +
+                'STARTS WITH this value, case-sensitively. Firestore has no ' +
+                'substring or case-insensitive text operator and these ' +
+                'documents carry no normalised copy of their fields, so ' +
+                '"moeti" will not find "k.moeti@example.co.bw" and ' +
+                '"kelebogile" will not find "Kelebogile". A search returns a ' +
+                'single page and no cursor.',
+            },
+          },
+        },
         response: { 200: pageSchema(customerResource), ...errorResponses },
       },
     },
-    async (request) =>
-      accounts.listCustomers({
-        limit: request.query.limit ?? 25,
-        cursor: request.query.cursor ?? null,
-      })
+    async (request) => {
+      const limit = request.query.limit ?? 25;
+
+      // A blank `q` is "no search", not "match nothing": an empty search box
+      // should list customers rather than show none.
+      return request.query.q?.trim()
+        ? accounts.searchCustomers(request.query.q, { limit })
+        : accounts.listCustomers({ limit, cursor: request.query.cursor ?? null });
+    }
   );
 
   fastify.get(
