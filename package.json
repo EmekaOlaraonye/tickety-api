@@ -12,8 +12,8 @@
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
     "test": "node --test \"test/*.test.js\"",
-    "test:watch": "node --test --watch \"test/**/*.test.js\"",
-    "test:integration": "firebase emulators:exec --only firestore --project demo-tickety \"node --test test/integration/**/*.test.js\"",
+    "test:watch": "node --test --watch \"test/*.test.js\"",
+    "test:integration": "firebase emulators:exec --only firestore --project demo-tickety \"node --test test/integration/*.test.js\"",
     "test:all": "npm test && npm run test:integration"
   },
   "author": "",
