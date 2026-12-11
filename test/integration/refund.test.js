@@ -94,7 +94,17 @@ const ticketStatuses = async (orderId) => {
   return snapshot.docs.map((doc) => doc.get('status')).sort();
 };
 
-describe('refund (emulator)', () => {
+/*
+ * Suites run with concurrency 1.
+ *
+ * node:test runs a suite's subtests concurrently by default, and these share
+ * one emulator: a `beforeEach` that clears fixtures would otherwise fire while
+ * a sibling test was mid-transaction, which showed up as a seat that was
+ * already void before the test that voids it had run. Set as a suite option
+ * rather than --test-concurrency, which is newer than the Node version CI
+ * pins.
+ */
+describe('refund (emulator)', { concurrency: 1 }, () => {
   before(() => {
     // A guard, not a convenience: without the variable the Admin SDK would
     // reach for real credentials and these writes would land in the live

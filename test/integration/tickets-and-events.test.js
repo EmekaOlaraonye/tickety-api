@@ -72,7 +72,17 @@ async function wipe() {
 
 const ticketDoc = (id) => db.collection(COLLECTIONS.issuedTickets).doc(id).get();
 
-describe('ticket void and restore (emulator)', () => {
+/*
+ * Suites run with concurrency 1.
+ *
+ * node:test runs a suite's subtests concurrently by default, and these share
+ * one emulator: a `beforeEach` that clears fixtures would otherwise fire while
+ * a sibling test was mid-transaction, which showed up as a seat that was
+ * already void before the test that voids it had run. Set as a suite option
+ * rather than --test-concurrency, which is newer than the Node version CI
+ * pins.
+ */
+describe('ticket void and restore (emulator)', { concurrency: 1 }, () => {
   before(() => {
     assert.ok(
       process.env.FIRESTORE_EMULATOR_HOST,
@@ -187,7 +197,7 @@ describe('ticket void and restore (emulator)', () => {
   });
 });
 
-describe('event deletion (emulator)', () => {
+describe('event deletion (emulator)', { concurrency: 1 }, () => {
   beforeEach(wipe);
 
   const seedEvent = () =>
