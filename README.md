@@ -150,6 +150,23 @@ Refunds are covered there, being the one operation that can half-apply: void
 the seats, fail before the order is marked, and the money is owed with nothing
 recording it.
 
+Both suites run in CI on every pull request and every push to `master`
+(`.github/workflows/ci.yml`), in three separate jobs so a red cross says where
+the problem is without anyone opening a log: the fast suite, the emulator suite
+— which needs a JVM the workflow installs — and a `docker build` of the image
+Cloud Run runs, since a Dockerfile breaks in ways no test can see. CI pins Node
+to the version in the Dockerfile rather than the newest release, so what runs
+here is what ships.
+
+That last job found a broken build the moment it was written: `npm ci` was
+rejecting `package-lock.json` as out of sync, so the image could not be built
+and a deploy would have failed. The lockfile had been written by a newer npm
+than the one bundled with Node 20, which reads the same file and disagrees
+about the tree. **Generate the lockfile with the npm the image carries** —
+`docker run --rm -v "$PWD:/w" -w /w node:20-slim npm install --package-lock-only`
+— rather than whatever npm happens to be on your machine. Every CI job runs
+`npm ci`, so the next drift is caught on the pull request instead of at deploy.
+
 ## Conventions
 
 - **Versioned**: everything lives under `/v1`. The mobile clients cannot be

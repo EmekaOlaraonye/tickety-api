@@ -1,0 +1,107 @@
+name: CI
+
+# This repository had no automated checks while it grew to 111 tests across
+# nine files, and it is the component with the most to lose from a silent
+# regression: the role model, organiser scoping, the rate-limit position and
+# the one route in the API that is allowed to emit a ticket secret are all
+# pinned by tests that only ran when somebody remembered to run them.
+#
+# Three gates, deliberately separate, so a red X says *where* the problem is
+# without anyone opening a log. That is not a hypothetical nicety: a failure in
+# this project was once read as a toolchain break for an afternoon when the
+# runner had simply filled its disk.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+# A second push to the same branch makes the first run's answer irrelevant.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Matches the Dockerfile, which is what Cloud Run actually runs. Pinning it
+  # here rather than to the newest Node already earned its keep: the
+  # integration script used to pass `test/integration/**/*.test.js`, which only
+  # finds anything because Node expands that pattern itself from 22 onwards. On
+  # 20, with `sh` reducing `**` to `*`, it would have matched nothing and the
+  # refund tests would have been reported as a failure to locate them rather
+  # than run. The script now uses a single-star pattern the shell expands.
+  NODE_VERSION: '20'
+
+jobs:
+  # Fast gate: everything that needs no Firestore. Runs in a couple of seconds,
+  # so a broken guard or a leaked field is reported long before the emulator
+  # job has finished starting a JVM.
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+  # Slow gate: the write paths, against a real Firestore. These are the tests
+  # that cover refunds — voiding every seat on an order and returning its stock
+  # — which no amount of mocking proves, because what is being tested is that a
+  # transaction behaves like a transaction.
+  emulator:
+    name: Firestore emulator tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      # The Firestore emulator is a Java program. firebase-tools downloads it
+      # on first use but cannot supply a JVM, and the failure without one is an
+      # unhelpful non-zero exit from a child process.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install
+        run: npm ci
+
+      # Keeps the downloaded emulator JAR between runs. It is tens of
+      # megabytes and the download is the slowest part of this job.
+      - name: Cache the emulator
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: firebase-emulators-${{ runner.os }}-
+
+      - name: Test
+        run: npm run test:integration
+
+  # The deploy artifact. Nothing else checks that the image still builds, and a
+  # Dockerfile breaks in ways the test suite cannot see — a missing file in the
+  # COPY list, a dependency that needs a toolchain the slim image lacks. The
+  # image is built and thrown away; it is never pushed from here.
+  image:
+    name: Container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        # No credentials are needed or available: the service reads
+        # Application Default Credentials at runtime, and the image carries
+        # none. See the header comment in the Dockerfile.
+        run: docker build --tag tickety-api:ci .
