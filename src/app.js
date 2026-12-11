@@ -10,6 +10,7 @@ import authPlugin from './plugins/auth.js';
 import errorHandlerPlugin from './plugins/error-handler.js';
 import healthRoutes from './routes/health.js';
 import eventRoutes from './routes/events.js';
+import publicRoutes from './routes/public.js';
 import meRoutes from './routes/me.js';
 import userRoutes from './routes/users.js';
 import scannerRoutes from './routes/scanners.js';
@@ -142,12 +143,13 @@ export async function buildApp({ logger = true } = {}) {
         title: 'Tickety API',
         version: '1.0.0',
         description:
-          'The server side of Tickety, for all four clients: the customer ' +
-          'app, the door scanner, the admin panel and the organiser ' +
-          'dashboard. Every route requires a Firebase ID token. The role ' +
-          'claim on that token decides what a staff account may do; routes ' +
-          'under /me need no role and serve whoever the token says is ' +
-          'calling.',
+          'The server side of Tickety, for all five clients: the customer ' +
+          'app, the customer web surface, the door scanner, the admin panel ' +
+          'and the organiser dashboard. Every route requires a Firebase ID ' +
+          'token except those under /v1/public, which are open because their ' +
+          'readers have no account yet. The role claim on that token decides ' +
+          'what a staff account may do; routes under /me need no role and ' +
+          'serve whoever the token says is calling.',
       },
       servers: [{ url: '/v1', description: 'Current version' }],
       components: {
@@ -165,6 +167,14 @@ export async function buildApp({ logger = true } = {}) {
       security: [{ firebaseIdToken: [] }],
       tags: [
         { name: 'health', description: 'Liveness and readiness' },
+        {
+          name: 'public',
+          description:
+            'The only routes that need no token. They serve the customer web ' +
+            'surface, whose readers have no account yet — a shared link, a ' +
+            'search result, a crawler. The payload is narrower than the ' +
+            'signed-in catalogue: no exact stock, no organiser.',
+        },
         {
           name: 'me',
           description:
@@ -193,6 +203,10 @@ export async function buildApp({ logger = true } = {}) {
 
   await app.register(
     async (api) => {
+      // First, and deliberately unauthenticated — see routes/public.js. Its
+      // own prefix keeps the open routes in one place, so "is this reachable
+      // without a token?" is answered by the URL rather than by reading hooks.
+      await api.register(publicRoutes, { prefix: '/public' });
       await api.register(eventRoutes, { prefix: '/events' });
       // Before `/users`, and a separate file, because `/me` is the one group
       // of routes that needs no role at all — see routes/me.js.
