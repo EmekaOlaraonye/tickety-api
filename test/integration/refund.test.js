@@ -58,12 +58,22 @@ async function seed({ orderId, seats = 2, ticketStatus = 'valid', stock = 10, or
   await batch.commit();
 }
 
-/** Everything the emulator holds, so one case cannot colour the next. */
+/**
+ * This file's own fixtures, so one case cannot colour the next.
+ *
+ * Scoped to this file's event and customer rather than emptying the
+ * collections: `node --test` runs test files in parallel, every integration
+ * file shares one emulator, and a wipe that deleted everything would pull the
+ * ground out from under whichever file happened to be running beside it.
+ */
 async function wipe() {
-  for (const path of [COLLECTIONS.events, COLLECTIONS.issuedTickets]) {
-    const snapshot = await db.collection(path).get();
-    await Promise.all(snapshot.docs.map((doc) => doc.ref.delete()));
-  }
+  const tickets = await db
+    .collection(COLLECTIONS.issuedTickets)
+    .where('eventId', '==', EVENT_ID)
+    .get();
+  await Promise.all(tickets.docs.map((doc) => doc.ref.delete()));
+
+  await db.collection(COLLECTIONS.events).doc(EVENT_ID).delete();
 
   const orders = await db
     .collection(COLLECTIONS.users)
