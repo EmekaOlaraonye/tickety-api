@@ -78,6 +78,114 @@ export function toResource(doc) {
   };
 }
 
+/**
+ * Stock level below which a public listing says "only a few left".
+ *
+ * Matches `TicketController.availabilityLabel` in the customer app, so the
+ * web surface and the app do not disagree about what "low" means.
+ */
+const LOW_STOCK = 10;
+
+/**
+ * Firestore document -> the resource an anonymous visitor may see.
+ *
+ * Narrower than [toResource] on purpose, because this one is served without a
+ * token and is meant to be crawled. Three things are withheld:
+ *
+ *   * **The exact stock count.** How many seats are left is commercially
+ *     sensitive, and publishing it turns the catalogue into an inventory feed
+ *     for anyone who wants to scrape it. Visitors get a band instead, which
+ *     is all a shop window needs.
+ *   * **`organiserId`.** Internal, and it maps the catalogue onto accounts.
+ *   * **`rawDate`, `createdAt`, `updatedAt`.** Operational detail that exists
+ *     so the admin UI can offer to repair legacy rows.
+ *
+ * The response schema on the public routes declares only these fields too, so
+ * this narrowing is enforced twice: once here and once at serialisation.
+ */
+export function toPublicResource(doc, { now = new Date() } = {}) {
+  const full = toResource(doc);
+  const startsAt = full.startsAt ? new Date(full.startsAt) : null;
+
+  // An event with no readable date counts as not started, the same benefit of
+  // the doubt the customer app gives it. A legacy row should still be
+  // purchasable rather than quietly vanishing from the catalogue.
+  const hasStarted = startsAt !== null && startsAt.getTime() < now.getTime();
+  const soldOut = full.stock < 1;
+
+  return {
+    id: full.id,
+    title: full.title,
+    category: full.category,
+    description: full.description,
+    location: full.location,
+    startsAt: full.startsAt,
+    durationMinutes: full.durationMinutes,
+    price: full.price,
+    thumbnail: full.thumbnail,
+    isFeatured: full.isFeatured,
+    hasStarted,
+    availability: soldOut ? 'soldOut' : full.stock <= LOW_STOCK ? 'low' : 'available',
+    onSale: !soldOut && !hasStarted,
+  };
+}
+
+/**
+ * The public shop window: upcoming events, soonest first.
+ *
+ * Sorted and filtered in memory rather than by Firestore, for the reason
+ * [list] gives — `orderBy('Date')` drops every document whose date is still a
+ * locale string, and on a public page that reads as "the event was deleted".
+ *
+ * That means one request reads up to `scanCap` documents. Acceptable while the
+ * catalogue is small, and bounded so it cannot be turned into a full-collection
+ * read; when the catalogue outgrows it, the fix is to backfill the legacy
+ * `Date` strings to Timestamps and then order in the query. The cap is
+ * reported so a caller never presents a truncated window as the whole thing.
+ */
+export async function listPublic({
+  limit = 24,
+  cursor = null,
+  includePast = false,
+  scanCap = 300,
+  now = new Date(),
+} = {}) {
+  const snapshot = await collection().orderBy('__name__').limit(scanCap).get();
+  const complete = snapshot.size < scanCap;
+
+  let events = snapshot.docs.map((doc) => toPublicResource(doc, { now }));
+  if (!includePast) events = events.filter((event) => !event.hasStarted);
+
+  // Soonest first; undated events last rather than dropped, then by title so
+  // the order is stable between requests.
+  events.sort((a, b) => {
+    if (a.startsAt && b.startsAt) {
+      return new Date(a.startsAt) - new Date(b.startsAt);
+    }
+    if (a.startsAt) return -1;
+    if (b.startsAt) return 1;
+    return a.title.localeCompare(b.title);
+  });
+
+  // The cursor is the last id of the previous page, resolved against this
+  // ordering. An unknown cursor starts from the beginning rather than erroring:
+  // a stale link should still render page one.
+  let start = 0;
+  if (cursor) {
+    const index = events.findIndex((event) => event.id === cursor);
+    if (index >= 0) start = index + 1;
+  }
+
+  const items = events.slice(start, start + limit);
+  const hasMore = start + limit < events.length;
+
+  return {
+    items,
+    nextCursor: hasMore ? items[items.length - 1]?.id ?? null : null,
+    total: complete ? events.length : null,
+  };
+}
+
 /** API payload -> Firestore document fields. */
 function toDocument(input) {
   return stripUndefined({
@@ -171,10 +279,22 @@ export async function listIdsFor(organiserId, { cap = 2000, pageSize = 300 } = {
   return { ids, complete };
 }
 
-export async function get(id) {
+/**
+ * The raw document, for callers that map it themselves.
+ *
+ * Exists so the public routes can reach [toPublicResource] without going
+ * through [get]'s full resource — narrowing an already-widened object would
+ * mean a new field added to `toResource` is published to anonymous visitors by
+ * default, which is the wrong direction for that mistake to fall.
+ */
+export async function getDocument(id) {
   const doc = await collection().doc(id).get();
   if (!doc.exists) throw notFound(`No event with id ${id}.`);
-  return toResource(doc);
+  return doc;
+}
+
+export async function get(id) {
+  return toResource(await getDocument(id));
 }
 
 /**
