@@ -108,6 +108,22 @@ export function fromFirebase(error) {
       return forbidden('The server is not allowed to do that.');
     case 8: // Firestore RESOURCE_EXHAUSTED
       return tooManyRequests('The database is over quota. Try again shortly.');
+    case 9: // Firestore FAILED_PRECONDITION
+    case 'failed-precondition':
+      // Almost always a query whose index has not been deployed. Firestore's
+      // own message carries a console URL with the project id in it, which is
+      // why it is not echoed — but mapping this to a bare 500 sent whoever
+      // hit it hunting through logs for a configuration problem that is
+      // one command to fix.
+      //
+      // `/reports/sales` with a `since` window is the live example: it needs
+      // the `Orders` collection-group index on `orderDate`, and until that is
+      // deployed every dated sales query in the dashboard fails this way.
+      return unavailable(
+        'A query this report needs is not ready. If this is a new deployment, ' +
+          'the Firestore indexes have not been deployed yet — run ' +
+          '`firebase deploy --only firestore:indexes`. The server log names the query.'
+      );
     case 4: // Firestore DEADLINE_EXCEEDED
     case 14: // Firestore UNAVAILABLE
       return unavailable();
