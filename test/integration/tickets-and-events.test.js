@@ -73,14 +73,22 @@ async function wipe() {
 const ticketDoc = (id) => db.collection(COLLECTIONS.issuedTickets).doc(id).get();
 
 /*
- * Suites run with concurrency 1.
+ * Two layers of serialisation, and both are load-bearing.
  *
- * node:test runs a suite's subtests concurrently by default, and these share
- * one emulator: a `beforeEach` that clears fixtures would otherwise fire while
- * a sibling test was mid-transaction, which showed up as a seat that was
- * already void before the test that voids it had run. Set as a suite option
- * rather than --test-concurrency, which is newer than the Node version CI
- * pins.
+ * `concurrency: 1` below keeps this suite's own subtests from overlapping:
+ * node:test runs them concurrently by default, and `beforeEach(wipe)` would
+ * fire while a sibling was mid-transaction, which showed up as a seat that was
+ * already void before the test that voids it had run.
+ *
+ * That is not enough on its own, because node:test also runs test *files* in
+ * parallel, one process each, and `wipe` clears whole collections rather than
+ * only this file's fixtures — so a sibling file's wipe deletes these seats
+ * mid-test. `npm run test:integration` therefore passes --test-concurrency=1,
+ * which Node 20 does support, contrary to what this comment used to claim.
+ * Running `node --test test/integration/` by hand without it will fail.
+ *
+ * The deeper fix is for `wipe` to delete only what this file seeded. Until
+ * then, the flag is what keeps the suite honest.
  */
 describe('ticket void and restore (emulator)', { concurrency: 1 }, () => {
   before(() => {
